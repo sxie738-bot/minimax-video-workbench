@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: minimax-video-workbench
+    runtime: docker
+    envVars:
+      - key: MINIMAX_API_KEY
+        sync: false
+      - key: WORKBENCH_CODE
+        sync: false
+      - key: MINIMAX_REGION
+        value: cn
+      - key: DAILY_SEGMENT_LIMIT
+        value: 30
