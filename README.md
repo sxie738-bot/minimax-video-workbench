@@ -8,6 +8,8 @@
 
 ## 发布
 
+[在 Render 部署生成服务](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fsxie738-bot%2Fminimax-video-workbench)
+
 GitHub Pages 可以用于公开界面预览。完整生成服务需要运行仓库的 Docker 镜像，例如在 Render 创建 Blueprint，选中此仓库，再在部署界面填入 MINIMAX_API_KEY 和 WORKBENCH_CODE。分享完整服务的 HTTPS 网址与访问码即可使用。
 
 如果明确希望匿名访客使用，设置 PUBLIC_GENERATION=1 并移除 WORKBENCH_CODE。DAILY_SEGMENT_LIMIT 限制全站每天可提交的镜头数，按 UTC 结算。长视频会占用两个或三个镜头额度。生产服务应把持久化磁盘挂载到容器的 /app/data，以保留已完成视频和额度。运行中的任务在进程重启后需要重新提交。

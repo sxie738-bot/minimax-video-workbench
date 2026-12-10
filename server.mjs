@@ -128,7 +128,7 @@ async function run(job,options,segments){
         inventory.push("file '"+name+"'");
       }
       await writeFile(resolve(folder,'shots.txt'),inventory.join('\n')+'\n');
-      await ffmpeg('ffmpeg',['-v','error','-f','concat','-safe','1','-i','shots.txt','-c','copy','-t',String(options.duration),'-movflags','+faststart','video.mp4'],{cwd:folder,timeout:120_000});
+      await ffmpeg('ffmpeg',['-v','error','-f','concat','-safe','1','-i','shots.txt','-c','copy','-t',String(options.duration-0.05),'-movflags','+faststart','video.mp4'],{cwd:folder,timeout:120_000});
       await Promise.all([...paths,...inventory.map((_,index)=>'shot-'+index+'.mp4'),'shots.txt'].map(name=>rm(resolve(folder,name))));
     }
     job.status='done';

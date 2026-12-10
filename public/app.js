@@ -159,7 +159,13 @@ byId('creator').onsubmit=async event=>{
   const access=byId('access').value;
   if(config.invite&&(!access||!/^[\x21-\x7e]+$/.test(access))){notice('请输入有效的访问码。');return;}
   const uploads=media.slice();
-  for(const [index,item] of uploads.entries()) request.prompt=request.prompt.replaceAll(new RegExp('@'+item.label+'(?!\\d)','g'),'@素材'+(index+1));
+  const types={image:'参考图',video:'参考视频',audio:'参考音频'};
+  const counts={image:0,video:0,audio:0};
+  const aliases=new Map(uploads.map(item=>{
+    const type=item.file.type.split('/')[0];
+    return [item.label,types[type]+(++counts[type])];
+  }));
+  request.prompt=request.prompt.replace(/@(素材\d+)/g,(match,label)=>aliases.get(label)||match);
   button.disabled=true;
   button.textContent='提交中…';
   notice('');
