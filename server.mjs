@@ -20,7 +20,7 @@ const data=resolve('data');
 await mkdir(data,{recursive:true});
 const jobs=new Map();
 const ratios=['9:16','16:9','1:1','4:3','3:4','21:9'];
-const assets={'/':['index.html','text/html; charset=utf-8'],'/style.css':['style.css','text/css'],'/app.js':['app.js','text/javascript']};
+const assets={'/':['index.html','text/html; charset=utf-8'],'/style.css':['style.css','text/css'],'/app.js':['app.js','text/javascript'],'/zhuge-xiaozhi.png':['zhuge-xiaozhi.png','image/png']};
 let quota={day:'',used:0};
 try { quota=JSON.parse(await readFile(resolve(data,'quota.json'),'utf8')); } catch(error) { if(error.code!=='ENOENT') throw error; }
 let quotaWrite=Promise.resolve();
