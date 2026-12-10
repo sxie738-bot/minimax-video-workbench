@@ -177,6 +177,18 @@ async function video(req,res,job,download){
 createServer(async(req,res)=>{
   try{
     const url=new URL(req.url,'http://localhost');
+    if(url.pathname.startsWith('/api/')&&req.headers.origin==='https://sxie738-bot.github.io'){
+      res.setHeader('Access-Control-Allow-Origin','https://sxie738-bot.github.io');
+      res.setHeader('Vary','Origin');
+      if(req.method==='OPTIONS'){
+        res.writeHead(204,{
+          'Access-Control-Allow-Methods':'GET, POST, OPTIONS',
+          'Access-Control-Allow-Headers':'Content-Type, X-Workbench-Code, X-Pinggy-No-Screen',
+          'Access-Control-Max-Age':'600'
+        }).end();
+        return;
+      }
+    }
     if(req.method==='GET'&&Object.hasOwn(assets,url.pathname)){
       const [name,type]=assets[url.pathname];
       res.writeHead(200,{'Content-Type':type,'X-Content-Type-Options':'nosniff'});

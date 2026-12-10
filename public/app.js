@@ -10,6 +10,12 @@ let serial=0;
 let config={enabled:false};
 let entries=[];
 const historyKey='minimax-workbench-jobs-v1';
+const hosted=location.origin==='https://sxie738-bot.github.io';
+const routeUrl='https://api.github.com/gists/819b0a3446a7f4835c5e70bfc0112402';
+const accessKey='minimax-workbench-access';
+let cachedRoute;
+let routing;
+try {byId('access').value=sessionStorage.getItem(accessKey)||'';} catch {}
 try {entries=JSON.parse(localStorage.getItem(historyKey)||'[]');} catch {}
 const files=byId('files'),prompt=byId('prompt'),duration=byId('duration');
 for(let seconds=4;seconds<=35;seconds++){
@@ -115,12 +121,42 @@ function fileData(file){
     reader.readAsDataURL(file);
   });
 }
-async function api(path,options){
-  const response=await fetch('./api/'+path,options);
-  const data=await response.json();
+async function resolveRoute(){
+  const response=await fetch(routeUrl+'?minute='+Math.floor(Date.now()/60000),{cache:'no-store',signal:AbortSignal.timeout(10000)});
+  if(!response.ok) throw new Error('暂时无法读取连接地址。');
+  const metadata=await response.json();
+  const {url}=JSON.parse(metadata.files['workbench.json'].content);
+  if(typeof url!=='string'||!/^https:\/\/[a-z0-9-]+\.run\.pinggy-free\.link$/.test(url)) throw new Error('生成服务正在重新连接。');
+  cachedRoute={url,expires:Date.now()+30000};
+  return url;
+}
+async function backend(force){
+  if(!hosted) return '.';
+  if(!force&&cachedRoute?.expires>Date.now()) return cachedRoute.url;
+  routing??=resolveRoute().finally(()=>{routing=null;});
+  return routing;
+}
+async function request(path,options={},format='json',force=false){
+  const base=await backend(force);
+  const headers=new Headers(options.headers);
+  if(hosted) headers.set('X-Pinggy-No-Screen','1');
+  let response;
+  let data;
+  try{
+    response=await fetch(base+'/api/'+path,{...options,headers,signal:AbortSignal.timeout(format==='blob'?120000:30000)});
+    const type=response.headers.get('Content-Type')||'';
+    if(response.ok&&format==='blob'&&type.startsWith('video/')) return await response.blob();
+    if(!type.includes('application/json')) throw new Error('连接中断');
+    data=await response.json();
+  }catch{
+    if(hosted&&!force&&options.method!=='POST') return request(path,options,format,true);
+    if(hosted) cachedRoute=null;
+    throw new Error(options.method==='POST'?'提交连接中断，请检查生成记录后再试。':'暂时无法连接生成服务，系统会自动重试。');
+  }
   if(!response.ok) throw Object.assign(new Error(data.error),{status:response.status});
   return data;
 }
+const api=request;
 const cards=new Map();
 function renderJobs(){
   try {localStorage.setItem(historyKey,JSON.stringify(entries));} catch {}
@@ -137,15 +173,42 @@ function renderJobs(){
       target.insertBefore(card,target.children[entries.indexOf(entry)]||null);
     }
     card.querySelector('.stage').textContent=entry.stage;
-    if(entry.status==='done'&&!card.querySelector('video')){
+    if(entry.status==='done'&&!card.querySelector('.result-actions')){
+      const actions=el('div','','result-actions');
       const video=el('video');
-      video.src='./api/jobs/'+entry.id+'/video';
       video.controls=true;
       video.playsInline=true;
       video.preload='none';
-      const download=el('a','下载 MP4');
-      download.href='./api/jobs/'+entry.id+'/download';
-      card.append(video,download);
+      video.hidden=true;
+      const preview=el('button','预览视频','ghost');
+      const download=el('button','下载 MP4','ghost');
+      let loading;
+      async function loadVideo(){
+        loading??=request('jobs/'+entry.id+'/video',{},'blob').then(blob=>{
+          const mediaUrl=URL.createObjectURL(blob);
+          video.src=mediaUrl;
+          return mediaUrl;
+        }).catch(error=>{loading=null;throw error;});
+        return loading;
+      }
+      async function withVideo(button,action){
+        button.disabled=true;
+        try {await action(await loadVideo());}
+        catch(error){notice(error.message);}
+        finally{button.disabled=false;}
+      }
+      preview.onclick=()=>void withVideo(preview,async()=>{
+        video.hidden=false;
+        await video.play().catch(()=>{});
+      });
+      download.onclick=()=>void withVideo(download,url=>{
+        const link=el('a');
+        link.href=url;
+        link.download='酒店视频-'+entry.id+'.mp4';
+        link.click();
+      });
+      actions.append(preview,download);
+      card.append(video,actions);
     }
   }
 }
@@ -184,17 +247,41 @@ byId('creator').onsubmit=async event=>{
   try{
     request.media=await Promise.all(uploads.map(async item=>({url:await fileData(item.file)})));
     const job=await api('jobs',{method:'POST',headers:{'Content-Type':'application/json','X-Workbench-Code':access},body:JSON.stringify(request)});
+    if(config.invite){try {sessionStorage.setItem(accessKey,access);} catch {}}
     entries.unshift({...job,prompt:request.prompt,meta:request.ratio+' · '+request.resolution+' · '+request.duration+' 秒'});
     renderJobs();
-  }catch(error){notice(error.message||'提交失败，请稍后再试。');}
-  finally{button.disabled=false;button.textContent='生成视频';}
+  }catch(error){
+    if(error.status===403){try {sessionStorage.removeItem(accessKey);} catch {}}
+    notice(error.message||'提交失败，请稍后再试。');
+  }
+  finally{button.disabled=!config.enabled;button.textContent='生成视频';}
 };
 renderJobs();
 void poll();
 setInterval(poll,6000);
-api('config').then(result=>{
-  config=result;
-  byId('invite').hidden=!config.invite;
-  byId('generate').disabled=!config.enabled;
-  if(!config.enabled) notice('服务端尚未启用视频生成。');
-}).catch(()=>notice('当前是界面预览，生成需要连接 MiniMax 服务端。'));
+let checking=false;
+let connectionNotice=false;
+async function checkConnection(){
+  if(checking) return;
+  checking=true;
+  try{
+    config=await api('config');
+    byId('invite').hidden=!config.invite;
+    byId('reconnect').hidden=config.enabled;
+    if(byId('generate').textContent!=='提交中…') byId('generate').disabled=!config.enabled;
+    if(connectionNotice&&config.enabled) notice('');
+    connectionNotice=!config.enabled;
+    if(!config.enabled) notice('服务端尚未启用视频生成。');
+  }catch(error){
+    if(config.enabled||!connectionNotice) notice(error.message||'暂时无法连接生成服务，系统会自动重试。');
+    connectionNotice=true;
+    config.enabled=false;
+    byId('reconnect').hidden=false;
+    byId('generate').disabled=true;
+  }finally{
+    checking=false;
+  }
+}
+byId('reconnect').onclick=()=>{cachedRoute=null;void checkConnection();};
+void checkConnection();
+setInterval(checkConnection,15000);

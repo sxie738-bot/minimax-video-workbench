@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f5f6fa"><title>视频生成工作台</title>
-<link rel="stylesheet" href="./style.css"><script defer src="./app.js"></script>
+<link rel="stylesheet" href="./style.css"><script defer src="./app.js?v=3"></script>
 </head>
 <body>
 <header><div class="identity"><img class="brand" src="./zhuge-xiaozhi.png" alt="诸葛小智" width="44" height="48"><strong>视频生成工作台</strong></div></header>
@@ -27,6 +27,7 @@
 </div>
 <div class="actions"><p id="segmentNote"></p><button class="primary" id="generate" type="submit" disabled>生成视频</button></div>
 <p id="notice" role="status" hidden></p>
+<button id="reconnect" class="ghost example" type="button" hidden>重新连接</button>
 </section>
 </form>
 <aside class="panel history"><div class="label-row"><h2>生成记录</h2><span id="total">0 条</span></div><div id="jobs"><div class="empty"><span>▷</span><strong>暂无生成记录</strong><p>视频生成后可在这里预览和下载。</p></div></div></aside>
