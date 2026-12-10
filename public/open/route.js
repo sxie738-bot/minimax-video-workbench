@@ -10,7 +10,7 @@ async function connect(){
     if(!response.ok) throw new Error('Unavailable');
     const gist=await response.json();
     const address=JSON.parse(gist.files['workbench.json'].content).url;
-    if(typeof address!=='string'||!/^https:\/\/[a-z0-9]+\.app\.lhr\.life$/.test(address)) throw new Error('Unconfigured');
+    if(typeof address!=='string'||!/^https:\/\/[a-z0-9-]+(?:\.app\.lhr\.life|\.run\.pinggy-free\.link)$/.test(address)) throw new Error('Unconfigured');
     window.location.replace(address+'/');
   }catch{
     status.textContent='工作台暂时无法连接，请稍后重试。';
