@@ -6,7 +6,7 @@ async function connect(){
   retry.hidden=true;
   status.textContent='正在打开工作台…';
   try{
-    const response=await fetch(route,{cache:'no-store',signal:AbortSignal.timeout(10000)});
+    const response=await fetch(route+'?minute='+Math.floor(Date.now()/60000),{cache:'no-store',signal:AbortSignal.timeout(10000)});
     if(!response.ok) throw new Error('Unavailable');
     const gist=await response.json();
     const address=JSON.parse(gist.files['workbench.json'].content).url;
