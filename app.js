@@ -29,6 +29,18 @@ function updateNote(){
 updateNote();
 duration.addEventListener('change',updateNote);
 prompt.addEventListener('input',()=>{byId('count').textContent=prompt.value.length+' / 500';});
+byId('example').onclick=()=>{
+  const references=media.filter(item=>item.file.type.startsWith('image/')).map(item=>'@'+item.label).join('、');
+  const subject=references||'我上传的实景图片';
+  const example='让一位从古代穿越来的旅人介绍'+subject+'。他先好奇地打量眼前的场景，再边走边用自然的中文讲解，带观众看清图片里的细节。围绕图片内容自行发挥，补充人物动作、表情、镜头和对白，让画面生动。保留实景的布局与主要陈设。';
+  const previous=prompt.value.trimEnd();
+  const next=previous?previous+'\n'+example:example;
+  if(next.length>prompt.maxLength){notice('添加示例后会超过 500 字，请先缩短已有描述。');return;}
+  prompt.value=next;
+  prompt.dispatchEvent(new Event('input'));
+  prompt.focus();
+};
+
 function drawMedia(){
   const list=byId('media');
   list.replaceChildren();
