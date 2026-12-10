@@ -113,7 +113,13 @@ async function run(job,options,segments){
     job.stage='正在导出 MP4';
     if(paths.length===1){
       const {rename}=await import('node:fs/promises');
-      await rename(resolve(folder,paths[0]),resolve(folder,'video.mp4'));
+      const probe=await promisify(execFile)('ffprobe',['-v','error','-show_entries','format=duration','-of','csv=p=0',paths[0]],{cwd:folder});
+      if(Number(probe.stdout)<=options.duration){
+        await rename(resolve(folder,paths[0]),resolve(folder,'video.mp4'));
+      }else{
+        await ffmpeg('ffmpeg',['-v','error','-i',paths[0],'-t',String(options.duration),'-c:v','libx264','-preset','fast','-c:a','aac','-movflags','+faststart','video.mp4'],{cwd:folder,timeout:240_000});
+        await rm(resolve(folder,paths[0]));
+      }
     }else{
       const [w,h]=options.ratio.split(':').map(Number);
       const edge=options.resolution==='2K'?2048:1280;
@@ -128,7 +134,7 @@ async function run(job,options,segments){
         inventory.push("file '"+name+"'");
       }
       await writeFile(resolve(folder,'shots.txt'),inventory.join('\n')+'\n');
-      await ffmpeg('ffmpeg',['-v','error','-f','concat','-safe','1','-i','shots.txt','-c','copy','-t',String(options.duration-0.05),'-movflags','+faststart','video.mp4'],{cwd:folder,timeout:120_000});
+      await ffmpeg('ffmpeg',['-v','error','-f','concat','-safe','1','-i','shots.txt','-c:v','libx264','-preset','fast','-c:a','aac','-t',String(options.duration),'-movflags','+faststart','video.mp4'],{cwd:folder,timeout:240_000});
       await Promise.all([...paths,...inventory.map((_,index)=>'shot-'+index+'.mp4'),'shots.txt'].map(name=>rm(resolve(folder,name))));
     }
     job.status='done';
