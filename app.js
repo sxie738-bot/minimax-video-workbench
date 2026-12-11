@@ -16,7 +16,18 @@ const accessKey='minimax-workbench-access';
 let cachedRoute;
 let routing;
 try {byId('access').value=sessionStorage.getItem(accessKey)||'';} catch {}
-try {entries=JSON.parse(localStorage.getItem(historyKey)||'[]');} catch {}
+try {
+  const saved=JSON.parse(localStorage.getItem(historyKey)||'[]');
+  if(Array.isArray(saved)) entries=saved;
+} catch {}
+const restore=new URLSearchParams(location.hash.slice(1)).get('restore');
+if(restore){
+  for(const id of restore.split(',').slice(0,12)){
+    if(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)&&!entries.some(entry=>entry.id===id)){
+      entries.unshift({id,status:'running',stage:'正在找回记录…',restored:true});
+    }
+  }
+}
 const files=byId('files'),prompt=byId('prompt'),duration=byId('duration');
 for(let seconds=4;seconds<=35;seconds++){
   const option=el('option',seconds+' 秒');
@@ -158,6 +169,12 @@ async function request(path,options={},format='json',force=false){
 }
 const api=request;
 const cards=new Map();
+function jobCaption(entry){
+  const parts=[];
+  if(entry.created) parts.push(new Date(entry.created).toLocaleString());
+  if(entry.meta) parts.push(entry.meta);
+  return parts.join(' · ')||'找回的生成记录';
+}
 function renderJobs(){
   try {localStorage.setItem(historyKey,JSON.stringify(entries));} catch {}
   byId('total').textContent=entries.length+' 条';
@@ -168,11 +185,12 @@ function renderJobs(){
     let card=cards.get(entry.id);
     if(!card){
       card=el('article','','job');
-      card.append(el('small',new Date(entry.created).toLocaleString()+' · '+entry.meta),el('p',entry.prompt||'根据参考素材生成'),el('small','','stage'));
+      card.append(el('small','','job-meta'),el('p',entry.prompt||(entry.restored?'已恢复任务编号':'根据参考素材生成')),el('small','','stage'));
       cards.set(entry.id,card);
       target.insertBefore(card,target.children[entries.indexOf(entry)]||null);
     }
-    card.querySelector('.stage').textContent=entry.stage;
+    card.querySelector('.job-meta').textContent=jobCaption(entry);
+    card.querySelector('.stage').textContent=entry.stage+(entry.syncLost?' · 连接中断，正在重试':'');
     if(entry.status==='done'&&!card.querySelector('.result-actions')){
       const actions=el('div','','result-actions');
       const video=el('video');
@@ -217,9 +235,17 @@ async function poll(){
   if(polling) return;
   polling=true;
   await Promise.all(entries.filter(entry=>entry.status==='running').map(async entry=>{
-    try {Object.assign(entry,await api('jobs/'+entry.id));}
-    catch(error){
-      if(error.status===404){entry.status='failed';entry.stage=error.message;}
+    try {
+      Object.assign(entry,await api('jobs/'+entry.id),{awaiting:false,syncLost:false});
+    }catch(error){
+      if(error.status===404){
+        if(entry.awaiting&&Date.now()-entry.created<120000) return;
+        entry.status='failed';
+        entry.stage=entry.awaiting?'服务端未收到任务，请重新提交。':error.message;
+        entry.syncLost=false;
+      }else{
+        entry.syncLost=true;
+      }
     }
   }));
   polling=false;
@@ -230,7 +256,7 @@ byId('creator').onsubmit=async event=>{
   if(!config.enabled) return;
   if(!prompt.value.trim()&&!media.length){notice('请上传素材或输入画面描述。');return;}
   const button=byId('generate');
-  const request={prompt:prompt.value.trim(),duration:Number(duration.value),ratio:byId('ratio').value,resolution:byId('resolution').value};
+  const request={id:crypto.randomUUID(),prompt:prompt.value.trim(),duration:Number(duration.value),ratio:byId('ratio').value,resolution:byId('resolution').value};
   const access=byId('access').value;
   if(config.invite&&(!access||!/^[\x21-\x7e]+$/.test(access))){notice('请输入有效的访问码。');return;}
   const uploads=media.slice();
@@ -244,19 +270,34 @@ byId('creator').onsubmit=async event=>{
   button.disabled=true;
   button.textContent='提交中…';
   notice('');
+  let entry;
   try{
     request.media=await Promise.all(uploads.map(async item=>({url:await fileData(item.file)})));
+    entry={id:request.id,status:'running',stage:'正在提交…',awaiting:true,created:Date.now(),prompt:request.prompt,meta:request.ratio+' · '+request.resolution+' · '+request.duration+' 秒'};
+    entries.unshift(entry);
+    renderJobs();
     const job=await api('jobs',{method:'POST',headers:{'Content-Type':'application/json','X-Workbench-Code':access},body:JSON.stringify(request)});
     if(config.invite){try {sessionStorage.setItem(accessKey,access);} catch {}}
-    entries.unshift({...job,prompt:request.prompt,meta:request.ratio+' · '+request.resolution+' · '+request.duration+' 秒'});
+    Object.assign(entry,job,{awaiting:false,syncLost:false});
     renderJobs();
   }catch(error){
     if(error.status===403){try {sessionStorage.removeItem(accessKey);} catch {}}
+    if(entry){
+      if(error.status&&error.status<500){
+        entry.status='failed';
+        entry.stage=error.message;
+      }else if(entry.awaiting){
+        entry.stage='正在确认服务端是否收到任务…';
+      }
+      renderJobs();
+      void poll();
+    }
     notice(error.message||'提交失败，请稍后再试。');
   }
   finally{button.disabled=!config.enabled;button.textContent='生成视频';}
 };
 renderJobs();
+if(restore) history.replaceState(null,'',location.pathname+location.search);
 void poll();
 setInterval(poll,6000);
 let checking=false;
