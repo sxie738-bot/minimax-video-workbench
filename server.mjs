@@ -1,6 +1,6 @@
 import {createServer} from 'node:http';
 import {createReadStream,createWriteStream} from 'node:fs';
-import {mkdir,readFile,stat,writeFile,rm} from 'node:fs/promises';
+import {mkdir,readFile,rename,stat,writeFile,rm} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {randomUUID, timingSafeEqual,createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
@@ -19,6 +19,7 @@ if(!Number.isSafeInteger(dailyLimit)||dailyLimit<1) throw new Error('DAILY_SEGME
 const data=resolve('data');
 await mkdir(data,{recursive:true});
 const jobs=new Map();
+const jobIdPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const ratios=['9:16','16:9','1:1','4:3','3:4','21:9'];
 const assets={'/':['index.html','text/html; charset=utf-8'],'/style.css':['style.css','text/css'],'/app.js':['app.js','text/javascript'],'/zhuge-xiaozhi.png':['zhuge-xiaozhi.png','image/png']};
 let quota={day:'',used:0};
@@ -80,13 +81,15 @@ function validate(input){
   }
   return {duration,ratio,resolution,prompt,content};
 }
-async function waitForClip(id){
+async function waitForClip(id,onStatus){
   for(let attempt=0;attempt<180;attempt++){
     await delay(6000);
     let result;
     try {result=await minimax('/v2/query/video_generation/'+encodeURIComponent(id));}
     catch(error){if(attempt<179&&/timeout|fetch failed|频繁/.test(error.message)) continue;throw error;}
     const task=result.task;
+    if(task?.status==='queued') onStatus('MiniMax 排队中');
+    if(task?.status==='running') onStatus('MiniMax 正在生成');
     if(task?.status==='succeeded'&&typeof task.content?.url==='string'&&task.content.url.startsWith('https://')) return task.content.url;
     if(['failed','cancelled'].includes(task?.status)) throw new Error('MiniMax 未完成该镜头，请调整素材或提示词后重新提交。');
   }
@@ -104,7 +107,7 @@ async function run(job,options,segments){
       const prompt=segments.length===1?base:base+'\n整片采用同一人物、场景、光线与风格。本镜头为第 '+(index+1)+' 段，共 '+segments.length+' 段。'+(index===segments.length-1?shots[2]:shots[index])+'。';
       const result=await minimax('/v2/video_generation',{model,duration,ratio:options.ratio,resolution:options.resolution,content:[{type:'text',text:prompt},...options.content]});
       if(!result.task_id) throw new Error('MiniMax 未返回任务编号。');
-      const url=await waitForClip(String(result.task_id));
+      const url=await waitForClip(String(result.task_id),state=>{job.stage=state+' · 镜头 '+(index+1)+' / '+segments.length;});
       const response=await fetch(url,{signal:AbortSignal.timeout(180_000)});
       if(!response.ok||!response.body) throw new Error('读取生成视频失败。');
       await pipeline(response.body,createWriteStream(resolve(folder,'source-'+index+'.mp4')));
@@ -112,7 +115,6 @@ async function run(job,options,segments){
     }
     job.stage='正在导出 MP4';
     if(paths.length===1){
-      const {rename}=await import('node:fs/promises');
       const probe=await promisify(execFile)('ffprobe',['-v','error','-show_entries','format=duration','-of','csv=p=0',paths[0]],{cwd:folder});
       if(Number(probe.stdout)<=options.duration){
         await rename(resolve(folder,paths[0]),resolve(folder,'video.mp4'));
@@ -147,12 +149,25 @@ async function run(job,options,segments){
     await rm(folder,{recursive:true,force:true}).catch(()=>{});
   }
   job.finished=Date.now();
-  await writeFile(resolve(data,job.id+'.json'),JSON.stringify(job)).catch(()=>{});
+  await saveJob(job);
+}
+async function saveJob(job){
+  const target=resolve(data,job.id+'.json');
+  const temporary=target+'.tmp';
+  await writeFile(temporary,JSON.stringify(job));
+  await rename(temporary,target);
 }
 async function findJob(id){
-  if(jobs.has(id)) return jobs.get(id);
-  try {return JSON.parse(await readFile(resolve(data,id+'.json'),'utf8'));}
-  catch {return null;}
+  const active=jobs.get(id);
+  if(active) return active;
+  try {
+    const stored=JSON.parse(await readFile(resolve(data,id+'.json'),'utf8'));
+    if(stored.status==='running') return {...stored,status:'failed',stage:'服务重启，任务已中断。'};
+    return stored;
+  }catch(error){
+    if(error.code==='ENOENT') return null;
+    throw error;
+  }
 }
 async function video(req,res,job,download){
   const file=resolve(data,job.id,'video.mp4');
@@ -198,7 +213,12 @@ createServer(async(req,res)=>{
     if(req.method==='POST'&&url.pathname==='/api/jobs'){
       if(!enabled) throw invalid('服务端尚未启用视频生成。',503);
       if(code&&!timingSafeEqual(digest(req.headers['x-workbench-code']||''),digest(code))) throw invalid('访问码无效。',403);
-      const options=validate(await body(req));
+      const input=await body(req);
+      const id=input?.id??randomUUID();
+      if(typeof id!=='string'||!jobIdPattern.test(id)) throw invalid('任务编号无效。');
+      const options=validate(input);
+      const existing=await findJob(id);
+      if(existing||jobs.has(id)) return send(res,202,existing||jobs.get(id));
       const segments=segmentPlan(options.duration);
       const day=new Date().toISOString().slice(0,10);
       if(quota.day!==day) quota={day,used:0};
@@ -207,11 +227,13 @@ createServer(async(req,res)=>{
       quota.used+=segments.length;
       const snapshot=JSON.stringify(quota);
       quotaWrite=quotaWrite.catch(()=>{}).then(()=>writeFile(resolve(data,'quota.json'),snapshot));
-      const job={id:randomUUID(),status:'running',stage:'已提交',created:Date.now()};
+      const job={id,status:'running',stage:'已提交',created:Date.now()};
       jobs.set(job.id,job);
-      try {await quotaWrite;}catch(error){jobs.delete(job.id);throw error;}
+      try {await quotaWrite;await saveJob(job);}catch(error){jobs.delete(job.id);throw error;}
+      void run(job,options,segments).then(()=>jobs.delete(job.id),error=>{
+        console.error('Could not persist job',job.id,error.code||error.name);
+      });
       send(res,202,job);
-      void run(job,options,segments).finally(()=>jobs.delete(job.id));
       return;
     }
     const match=/^\/api\/jobs\/([\da-f-]{36})(?:\/(video|download))?$/.exec(url.pathname);
